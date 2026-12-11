@@ -53,6 +53,14 @@ Item {
   // write is abandoned.
   property var pendingUndo: []
 
+  readonly property string backupScript:
+      'set -C\n'
+    + 'dst=$(mktemp -u "$1.bak.keysmith.$2.XXXXXXXXXX") || exit 1\n'
+    + 'cat -- "$1" > "$dst" || exit 1\n'
+    + 'if [ -f "$dst" ] && [ ! -L "$dst" ] && [ "$(stat -c %h -- "$dst")" = 1 ] && cmp -s -- "$1" "$dst"; then exit 0; fi\n'
+    + 'echo "$dst is not the backup Keysmith wrote" >&2\n'
+    + 'exit 1\n'
+
   property string errorText: ""
   property string statusText: ""
 
@@ -577,9 +585,13 @@ Item {
     root.pendingUndo = undoBefore || root.undoStack
     root.selfWrite = true
     if (!root.backedUp) {
-      // One backup per session, taken before the first write lands.
+      // One backup per session, taken before the first write lands. The
+      // name ends in a random suffix and is created with O_EXCL (bash
+      // noclobber), so nothing pre-placed there — a symlink included — is
+      // ever written through; the result must then be a single-link regular
+      // file holding exactly bindings.lua, or the save is abandoned.
       var stamp = Qt.formatDateTime(new Date(), "yyyyMMddhhmmss")
-      backupProc.command = ["cp", "-p", root.bindingsPath, root.bindingsPath + ".bak.keysmith." + stamp]
+      backupProc.command = ["bash", "-c", root.backupScript, "bash", root.bindingsPath, stamp]
       backupProc.running = true
       return
     }
@@ -957,7 +969,7 @@ Item {
 
           Item { Layout.fillWidth: true }
 
-          TextField {
+          KeyField {
             id: search
             Layout.preferredWidth: Style.space(280)
             placeholderText: "Search keys, names, commands…  ( / )"
@@ -966,8 +978,8 @@ Item {
             font.family: root.fontFamily
             text: root.query
             onTextEdited: { root.query = text; root.cursorIndex = -1 }
-            Keys.onPressed: function(event) {
-              if (event.key === Qt.Key_Escape || event.key === Qt.Key_Down || event.key === Qt.Key_Return) {
+            onKeyPressed: function(event) {
+              if (event.key === Qt.Key_Escape || event.key === Qt.Key_Down || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                 keyCatcher.forceActiveFocus()
                 if (event.key === Qt.Key_Escape && root.query !== "") root.query = ""
                 if (event.key !== Qt.Key_Escape) keyCatcher.moveCursor(1)
@@ -1417,7 +1429,7 @@ Item {
                   }
                 }
 
-                TextField {
+                KeyField {
                   id: comboField
                   Layout.fillWidth: true
                   placeholderText: "…or type it, e.g. SUPER + SHIFT + E"
@@ -1440,7 +1452,7 @@ Item {
 
                 // ---- description
                 Label { text: "Name" }
-                TextField {
+                KeyField {
                   Layout.fillWidth: true
                   placeholderText: root.draft && root.draftError === ""
                     ? K.summarize(form.spec, root.names).slice(0, 60)
@@ -1495,7 +1507,7 @@ Item {
                 }
 
                 // web app
-                TextField {
+                KeyField {
                   Layout.fillWidth: true
                   visible: form.spec.type === "webapp"
                   placeholderText: "https://…"
@@ -1519,7 +1531,7 @@ Item {
                 }
 
                 // open
-                TextField {
+                KeyField {
                   Layout.fillWidth: true
                   visible: form.spec.type === "open"
                   placeholderText: "https://… or ~/Documents or /path/to/file.pdf"
@@ -1531,7 +1543,7 @@ Item {
                 }
 
                 // command
-                TextField {
+                KeyField {
                   Layout.fillWidth: true
                   visible: form.spec.type === "command"
                   placeholderText: "notify-send \"Hello\""
@@ -1557,7 +1569,7 @@ Item {
                 }
 
                 // type text
-                TextField {
+                KeyField {
                   Layout.fillWidth: true
                   visible: form.spec.type === "type"
                   placeholderText: "Text to type into the focused window"
@@ -1703,13 +1715,13 @@ Item {
                       font.family: root.fontFamily
                       font.pixelSize: Style.font.body
                     }
-                    TextField {
+                    KeyField {
                       Layout.preferredWidth: Style.space(56)
                       foreground: root.foreground
                       accent: root.accent
                       font.family: root.fontFamily
-                      horizontalAlignment: TextInput.AlignHCenter
-                      validator: IntValidator { bottom: 1; top: 100 }
+                      horizontalAlignment: TextEdit.AlignHCenter
+                      numeric: true
                       text: String(form.spec.repeat || 1)
                       onEditingFinished: root.setSpec({ repeat: Math.max(1, Math.min(100, parseInt(text) || 1)) })
                     }
@@ -1782,16 +1794,16 @@ Item {
                           font.family: root.fontFamily
                           font.pixelSize: Style.font.caption
                         }
-                        TextField {
+                        KeyField {
                           Layout.preferredWidth: Style.space(64)
                           foreground: root.foreground
                           accent: root.accent
                           font.family: root.fontFamily
-                          horizontalAlignment: TextInput.AlignRight
-                          validator: IntValidator { bottom: 0; top: 600000 }
+                          horizontalAlignment: TextEdit.AlignRight
+                          numeric: true
                           text: String(stepRow.modelData.delay)
                           // committed on finish: a live edit would rebuild this row mid-typing
-                          onEditingFinished: if (Number(text) !== stepRow.modelData.delay) root.setStep(stepRow.index, { delay: Math.max(0, parseInt(text) || 0) })
+                          onEditingFinished: if (Number(text) !== stepRow.modelData.delay) root.setStep(stepRow.index, { delay: Math.max(0, Math.min(600000, parseInt(text) || 0)) })
                         }
                         Text {
                           text: "ms"
@@ -1828,7 +1840,7 @@ Item {
                           fontFamily: root.fontFamily
                           onChanged: function(v) { root.setStep(stepRow.index, { key: v }) }
                         }
-                        TextField {
+                        KeyField {
                           Layout.fillWidth: true
                           visible: stepRow.modelData.kind === "text"
                           placeholderText: "Text to type"
@@ -1891,18 +1903,23 @@ Item {
                     }
                   }
 
-                  TextField {
-                    id: macroTestField
+                  // The field handles typing first; whatever it leaves (Esc,
+                  // Ctrl+Enter…) propagates here and is swallowed, so a macro
+                  // can't close the editor.
+                  Item {
                     Layout.fillWidth: true
+                    implicitHeight: macroTestField.implicitHeight
                     visible: form.spec.steps && form.spec.steps.length > 0
-                    placeholderText: "Test area — press Test and the macro types here"
-                    foreground: root.foreground
-                    accent: root.accent
-                    font.family: root.fontFamily
-                    // The field handles typing first; whatever it leaves (Esc,
-                    // Ctrl+Enter…) is swallowed so a macro can't close the editor.
-                    Keys.priority: Keys.AfterItem
                     Keys.onPressed: function(event) { event.accepted = true }
+
+                    KeyField {
+                      id: macroTestField
+                      anchors.fill: parent
+                      placeholderText: "Test area — press Test and the macro types here"
+                      foreground: root.foreground
+                      accent: root.accent
+                      font.family: root.fontFamily
+                    }
                   }
                 }
 
@@ -1936,7 +1953,7 @@ Item {
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.body
                   }
-                  TextField {
+                  KeyField {
                     Layout.preferredWidth: Style.space(120)
                     placeholderText: "1–10 or name"
                     foreground: root.foreground
@@ -1998,7 +2015,7 @@ Item {
                 }
 
                 // lua
-                TextField {
+                KeyField {
                   Layout.fillWidth: true
                   visible: form.spec.type === "lua"
                   placeholderText: "hl.dsp.window.pin()"

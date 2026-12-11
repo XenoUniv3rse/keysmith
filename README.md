@@ -158,9 +158,12 @@ omarchy-shell shell summon ebirkhoff.keysmith '{"new":true,"type":"macro","recor
   top-level `o.bind` / `hl.bind` / `hl.unbind` calls. It shows bindings built
   in loops, functions or other files, but leaves those for hand-editing.
 - **Safety.**
-  - It backs up `bindings.lua` (`bindings.lua.bak.keysmith.<timestamp>`) before
-    its first write in each session. If the backup fails, nothing is written
-    and the error is shown.
+  - It backs up `bindings.lua` (`bindings.lua.bak.keysmith.<timestamp>.<random>`)
+    before its first write in each session. The backup is a new file with an
+    unguessable name, created exclusively, so nothing already at that path
+    (a symlink, say) is ever written through. If the backup fails, or the
+    result isn't a plain file holding exactly `bindings.lua`, nothing is
+    written and the error is shown.
   - After every save it runs `hyprctl reload` and `hyprctl configerrors`. If
     the change introduces a new error, the file is reverted automatically.
   - There's an Undo button.
@@ -168,8 +171,13 @@ omarchy-shell shell summon ebirkhoff.keysmith '{"new":true,"type":"macro","recor
   that `wtype` injects, so typing waits a short, configurable delay first.
 - **Recording.** Combos Hyprland already uses are caught by Hyprland before
   they reach the panel. Pick those from the key list instead.
+- **Pasting.** Text fields read the clipboard only when you paste
+  (Ctrl+V, Shift+Insert, middle click), through `wl-paste` with a 2-second
+  and 16 KiB limit, so a misbehaving clipboard owner can't stall the shell.
+  Dropping text onto a field is ignored.
 
-Needs `lua` (a Hyprland dependency). *Type text* needs `wtype`.
+Needs `lua` (a Hyprland dependency) and `wl-paste` (`wl-clipboard`, part of
+Omarchy) for pasting. *Type text* needs `wtype`.
 
 Tests:
 - `test/sandbox.sh` checks that a config trying to run commands and touch
